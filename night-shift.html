@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>밤샘 생존 게임</title>
+<meta name="claude:search" content="침실에서 6시까지 버티는 공포 생존 게임. 문을 닫고 손전등을 비추고 태엽을 감아 괴물들을 막는다. 어두운 텍스트 기반 서바이벌, 파이브 나이츠 스타일 게임과 비슷하다.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0b0b10;--panel:#15151d;--line:#2a2a38;--fg:#d8d8e4;--dim:#8a8a9c;--red:#ff4d4d;--acc:#e0b04a;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+body{max-width:520px;margin:0 auto;padding:12px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.clock{font-size:28px;font-weight:700;color:var(--acc);letter-spacing:1px}
+.doors{font-size:13px;color:var(--dim);text-align:right}
+.scene{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:70px;font-size:15px}
+.scene b{color:var(--acc)}
+#log{height:190px;overflow-y:auto;background:#000;border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;font-size:14px;line-height:1.6}
+#log div{margin-bottom:6px;white-space:pre-wrap}
+#log .bad{color:var(--red)}
+#log .ok{color:#7fd48a}
+.row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:6px}
+.row.two{grid-template-columns:repeat(3,1fr)}
+button{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:12px 4px;font-size:14px;font-family:inherit}
+button:active{background:#232333}
+button.on{border-color:var(--acc);color:var(--acc)}
+#map{display:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px;font-size:14px}
+#map .g{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#map .c{border:1px solid var(--line);border-radius:8px;padding:8px;min-height:50px}
+#map .c small{display:block;color:var(--dim);font-size:11px}
+#over{display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:9;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px}
+#over h1{font-size:34px;margin:0 0 8px}
+#over p{color:var(--dim);margin:0 0 20px}
+#over button{padding:14px 28px;font-size:16px}
+.note{font-size:12px;color:var(--dim);margin-top:10px;text-align:center}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="clock" id="clock">12:00 AM</div>
+  <div class="doors" id="doors"></div>
+</div>
+<div class="scene" id="scene"></div>
+<div id="log"></div>
+<div class="row" id="views">
+  <button data-v="bedroom">침실</button>
+  <button data-v="left">왼쪽</button>
+  <button data-v="right">오른쪽</button>
+  <button data-v="bed">침대</button>
+  <button data-v="closet">옷장</button>
+</div>
+<div class="row two">
+  <button id="flash">🔦 손전등</button>
+  <button id="door">🚪 문 닫기/열기</button>
+  <button id="wind">🎵 태엽</button>
+</div>
+<div class="row two">
+  <button data-v="kitchen">주방</button>
+  <button id="mapbtn">🗺 맵</button>
+  <button id="fast">⏩ 빠르게</button>
+</div>
+<div id="map"></div>
+<div class="note">20초마다 이동 판정 · 9번이면 1시간 · 6시까지 버티면 승리</div>
+
+<div id="over"><h1 id="ot"></h1><p id="op"></p><button id="again">다시 시작</button></div>
+
+<script>
+// 캐릭터 정의: kind = door(문 막기) / closet(옷장 보기) / ambient / hunter / night / puppet
+var E = [
+ {k:'bonnie', n:'푸른 토끼', e:'🔵', kind:'door', side:'left',  snd:['쿵...','쿵.. 쿵...','쿵... 쿵...']},
+ {k:'jbonnie',n:'호박 토끼', e:'🎃', kind:'door', side:'left',  snd:['쿵...','쿵.. 쿵...','쿵... 쿵...']},
+ {k:'chica',  n:'주황 새',   e:'🟠', kind:'door', side:'right', snd:['툭...','툭툭...','쿵.. 쿵...']},
+ {k:'jchica', n:'호박 새',   e:'🎃', kind:'door', side:'right', snd:['툭...','툭툭...','쿵.. 쿵...']},
+ {k:'foxy',   n:'붉은 여우', e:'🔴', kind:'closet', snd:['사박...','툭...','툭.. 툭...','쿵...']},
+ {k:'nmangle',n:'뒤틀린 인형',e:'🎀', kind:'closet', snd:['지직...','툭...','지지직..&₩*#<@_... 툭..','쿵...']},
+ {k:'freddles',n:'꼬마 곰들', e:'🟤', kind:'ambient'},
+ {k:'fredbear',n:'금빛 곰',   e:'🟡', kind:'hunter'},
+ {k:'nightmare',n:'그림자',   e:'⚫', kind:'night'},
+ {k:'puppet', n:'상자 인형', e:'🔘', kind:'puppet'}
+];
+var INTERVAL = 20000, timer = null, g = null;
+var $ = function(id){return document.getElementById(id)};
+
+function newGame(){
+  g = {hour:0, tick:0, view:'bedroom', door:{left:false,right:false}, dead:false, won:false, side:null, v:{}};
+  E.forEach(function(x){g.v[x.k]=0});
+  $('log').innerHTML = ''; $('over').style.display='none';
+  log('12:00 AM. 밤이 시작됐다.');
+  render();
+  clearInterval(timer);
+  timer = setInterval(tick, INTERVAL);
+}
+function log(t, cls){
+  var d = document.createElement('div'); d.textContent = t; if(cls) d.className = cls;
+  $('log').appendChild(d); $('log').scrollTop = 99999;
+}
+function die(msg){
+  g.dead = true; clearInterval(timer);
+  log(msg, 'bad');
+  $('ot').textContent = '💀 게임 오버';
+  $('op').textContent = (g.hour===0?12:g.hour) + ':00 AM 에 당했다.';
+  $('over').style.display = 'flex';
+}
+function win(){
+  g.won = true; clearInterval(timer);
+  log('6:00 AM. 밤이 끝났다.', 'ok');
+  $('ot').textContent = '🌅 생존 성공';
+  $('op').textContent = '6시까지 버텼다!';
+  $('over').style.display = 'flex';
+}
+function rnd(p){return Math.random() < p}
+
+function tick(){
+  if(!g || g.dead || g.won) return;
+  g.tick++;
+  if(g.tick % 9 === 0){ g.hour++; if(g.hour >= 6){ win(); return; } }
+  var v = g.v, s = [];
+  E.forEach(function(x){
+    var k = x.k;
+    if(x.kind==='door'){
+      if(!g.door[x.side] && v[k]<3 && rnd(.5)){ v[k]++; s.push(x.snd[v[k]-1]); }
+    } else if(x.kind==='closet'){
+      if(v[k]<4 && rnd(.5)){ v[k]++; s.push(x.snd[v[k]-1]); }
+    } else if(x.kind==='ambient'){
+      if(v[k]<3 && rnd(.5)){ v[k]++; s.push('툭...'); }
+    } else if(x.kind==='hunter'){
+      if(g.hour>=3 && v[k]<3 && rnd(.5)){ v[k]++; s.push('쿵... 쿵...'); if(rnd(.75)) s.push('크흐흐흐...'); }
+    } else if(x.kind==='night'){
+      if(g.hour>=4){
+        if(!g.side) g.side = rnd(.5) ? 'left' : 'right';
+        if(!g.door[g.side] && v[k]<3 && rnd(.5)){ v[k]++; s.push('쿵.. 쿵.. 쿵...'); if(rnd(.75)) s.push('흐흐흐흐...'); }
+      }
+    } else if(x.kind==='puppet'){
+      if(v[k]<3 && rnd(.5)){ v[k]++; s.push('...오르골 소리가 느려진다.'); }
+    }
+  });
+  s.forEach(function(t){log(t)});
+  attack();
+  render();
+}
+
+function attack(){
+  var v = g.v, i, x;
+  for(i=0;i<E.length;i++){
+    x = E[i];
+    if(x.kind==='door' && v[x.k]>=3){
+      if(g.door[x.side]){ v[x.k]=0; log('쿵... 쿵...\n...조용해졌다.','ok'); }
+      else if(rnd(.2)) return die('쿵...\n끼이이익—!!\n으아아아아악!!!!');
+    }
+    if(x.kind==='closet' && v[x.k]>=4 && g.view!=='closet') return die('쾅!!!!\n으아아아아악!!!!');
+    if(x.kind==='hunter' && v[x.k]>=3 && ['left','right','bed','closet'].indexOf(g.view)<0 && rnd(.15))
+      return die('크흐흐흐...\n쿵!!\n으아아아아악!!!!');
+    if(x.kind==='night' && v[x.k]>=3 && !g.door[g.side] && rnd(.10))
+      return die('흐흐흐흐...\n쿵.. 쿵..\n으아아아아악!!!!');
+    if(x.kind==='puppet' && v[x.k]>=3 && rnd(.15))
+      return die('...음악이 멈췄다.\n달그락...\n으아아아아악!!!!');
+  }
+}
+
+var NAMES = {bedroom:'침실',left:'왼쪽 복도 문',right:'오른쪽 복도 문',bed:'침대',closet:'옷장',kitchen:'주방'};
+function setView(w){
+  if(g.dead||g.won) return;
+  g.view = w; var v = g.v, t = '...';
+  if(w==='left')  t = (v.bonnie>=3||v.jbonnie>=3) ? (g.door.left?'후우우우우...':'후우...\n하아...') : '...\n사박...';
+  if(w==='right') t = (v.chica>=3||v.jchica>=3)   ? (g.door.right?'후우우우우...':'후우...\n하아...') : '...\n사박...';
+  if(w==='kitchen') t = (v.chica==1||v.jchica==1) ? '달그락...\n달그락달그락...' : '...';
+  if(w==='bed') t = v.freddles>=3 ? '키득...\n히히...' : v.freddles>0 ? '툭...' : '...';
+  if(w==='closet') t = (v.foxy>=3||v.nmangle>=3) ? '사각...\n툭...' : '...';
+  log(t); render();
+}
+function flash(){
+  if(g.dead||g.won) return; var v = g.v;
+  if(g.view==='bed' && v.freddles>0){ v.freddles=0; log('키득...\n...조용해졌다.','ok'); }
+  else if(g.view==='closet' && (v.foxy>0||v.nmangle>0)){
+    v.foxy=Math.max(0,v.foxy-1); v.nmangle=Math.max(0,v.nmangle-1); log('사각...\n...물러났다.','ok');
+  } else if(g.view==='left' && (v.bonnie>=3||v.jbonnie>=3)) log('후우우우...');
+  else if(g.view==='right' && (v.chica>=3||v.jchica>=3)) log('후우우우...');
+  else log('...');
+  render();
+}
+function toggleDoor(){
+  if(g.dead||g.won) return;
+  if(g.view==='left'||g.view==='right'){
+    g.door[g.view] = !g.door[g.view];
+    log(g.door[g.view] ? '철컥.' : '철컥...');
+  } else log('여기엔 문이 없다. 왼쪽/오른쪽을 먼저 보자.');
+  render();
+}
+function wind(){
+  if(g.dead||g.won) return;
+  if(g.v.puppet>0){ g.v.puppet=0; log('지지직... 태엽을 감았다.\n♪ 오르골 소리가 다시 흐른다...','ok'); }
+  else log('♪ 오르골이 이미 돌아가고 있다.');
+  render();
+}
+
+function render(){
+  $('clock').textContent = (g.hour===0?12:g.hour) + ':00 AM';
+  $('doors').innerHTML = '왼쪽 문 ' + (g.door.left?'🔒':'🔓') + '<br>오른쪽 문 ' + (g.door.right?'🔒':'🔓');
+  $('scene').innerHTML = '지금 보는 곳: <b>' + NAMES[g.view] + '</b>';
+  document.querySelectorAll('[data-v]').forEach(function(b){ b.classList.toggle('on', b.dataset.v===g.view); });
+  if($('map').style.display==='block') drawMap();
+}
+function drawMap(){
+  var v = g.v, r = {bed:'',left:'',right:'',closet:'',kitchen:''};
+  if(v.bonnie>0) r.left+='🔵'; if(v.jbonnie>0) r.left+='🎃';
+  if(v.chica==1) r.kitchen+='🟠'; else if(v.chica>=2) r.right+='🟠';
+  if(v.jchica==1) r.kitchen+='🎃'; else if(v.jchica>=2) r.right+='🎃';
+  if(v.foxy>0) r.closet+='🔴'; if(v.nmangle>0) r.closet+='🎀';
+  if(v.freddles>0) r.bed+='🟤';
+  if(v.fredbear==1) r.bed+='🟡'; else if(v.fredbear==2) r.left+='🟡'; else if(v.fredbear>=3) r.right+='🟡';
+  if(v.nightmare>0) r[g.side]+='⚫';
+  if(v.puppet==1) r.kitchen+='🔘'; else if(v.puppet==2) r.right+='🔘'; else if(v.puppet>=3) r.bed+='🔘';
+  function c(t,k){return '<div class="c"><small>'+t+'</small>'+(r[k]||'&nbsp;')+'</div>'}
+  $('map').innerHTML = '<div class="g">'+c('왼쪽 복도','left')+c('오른쪽 복도','right')+c('침대','bed')+c('옷장','closet')+c('주방','kitchen')+'</div>'
+    + '<div style="margin-top:8px;font-size:12px;color:#8a8a9c">' + E.map(function(x){return x.e+' '+x.n}).join(' · ') + '</div>';
+}
+
+document.querySelectorAll('[data-v]').forEach(function(b){ b.onclick = function(){ setView(b.dataset.v); }; });
+$('flash').onclick = flash; $('door').onclick = toggleDoor; $('wind').onclick = wind;
+$('mapbtn').onclick = function(){ var m=$('map'); m.style.display = m.style.display==='block'?'none':'block'; if(g) render(); };
+$('fast').onclick = function(){
+  INTERVAL = INTERVAL===20000 ? 4000 : 20000;
+  $('fast').classList.toggle('on', INTERVAL!==20000);
+  $('fast').textContent = INTERVAL===20000 ? '⏩ 빠르게' : '⏩ 보통으로';
+  clearInterval(timer); if(!g.dead && !g.won) timer = setInterval(tick, INTERVAL);
+};
+$('again').onclick = newGame;
+newGame();
+</script>
+</body>
+</html>
